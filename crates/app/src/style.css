@@ -172,10 +172,9 @@ chart.network { color: var(--purple-4); }
 .console-area > stack > statuspage,
 .console-area > stack > box { color: color-mix(in srgb, var(--window-bg-color) 12%, white); }
 guest-screen:focus-visible { outline: none; }
-.console-toolbar { padding: 4px; border-radius: 999px; }
 .console-toolbar separator { margin: 6px 4px; }
 .console-caption { padding: 4px 10px; border-radius: 8px; }
-.console-terminal { padding: 64px 12px 12px 12px; }
+.console-terminal { padding: 12px; }
 
 /* ── Host overview ───────────────────────────────────────────────────── */
 

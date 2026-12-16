@@ -88,9 +88,11 @@ pub struct ConsoleWindow {
     fullscreen: gtk::ToggleButton,
     resize_guest: gtk::ToggleButton,
     osd_screen_tools: gtk::Box,
-    osd: gtk::Box,
-    osd_revealer: gtk::Revealer,
+    header: adw::HeaderBar,
+    bottom_bar: adw::Bin,
     caption_revealer: gtk::Revealer,
+    /// Shared with the caption's hide timer (see `flash_caption`).
+    caption_hover: Rc<CaptionHover>,
     osd_menus: Vec<gtk::MenuButton>,
     osd_hovered: Cell<bool>,
     hide_timer: RefCell<Option<glib::SourceId>>,
@@ -101,6 +103,18 @@ pub struct ConsoleWindow {
     settings: Settings,
     feedback: Feedback,
 }
+
+/// The caption fades out a few seconds after it changes and comes back
+/// while the pointer is over its corner (it never takes clicks, so the
+/// guest's own controls there, like the Windows Start button, still work).
+#[derive(Default)]
+struct CaptionHover {
+    hovered: Cell<bool>,
+    timer: RefCell<Option<glib::SourceId>>,
+}
+
+/// How long the caption stays after it changes or the pointer leaves it.
+const CAPTION_SHOW_TIME: Duration = Duration::from_secs(4);
 
 #[derive(Default)]
 struct PageState {
@@ -124,6 +138,20 @@ fn osd_button(icon: &str, tooltip: &str) -> gtk::Button {
     let b = gtk::Button::builder().icon_name(icon).tooltip_text(tooltip).css_classes(["flat", "circular"]).build();
     b.update_property(&[gtk::accessible::Property::Label(tooltip)]);
     b
+}
+
+/// Every menu button inside `root`.
+fn menu_buttons(root: &gtk::Widget) -> Vec<gtk::MenuButton> {
+    let mut found = Vec::new();
+    let mut child = root.first_child();
+    while let Some(w) = child {
+        match w.downcast_ref::<gtk::MenuButton>() {
+            Some(m) => found.push(m.clone()),
+            None => found.extend(menu_buttons(&w)),
+        }
+        child = w.next_sibling();
+    }
+    found
 }
 
 fn osd_toggle(icon: &str, tooltip: &str) -> gtk::ToggleButton {
@@ -155,7 +183,9 @@ impl ConsoleWindow {
         let details =
             gtk::Button::builder().label("Details").action_name("vm.hardware").valign(gtk::Align::Center).build();
         let buttons = VmButtons::new().without_console();
-        let header = adw::HeaderBar::builder().title_widget(&gtk::Box::new(gtk::Orientation::Horizontal, 0)).build();
+        // An empty title when the console controls aren't in the middle.
+        let no_title = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        let header = adw::HeaderBar::builder().title_widget(&no_title).build();
         header.pack_start(&identity);
         header.pack_end(&buttons.root);
         header.pack_end(&details);
@@ -168,7 +198,7 @@ impl ConsoleWindow {
         let term_frame = gtk::Box::builder().css_classes(["console-terminal"]).build();
         term_frame.append(terminal.widget());
 
-        // Floating toolbar.
+        // Console controls (in the header bar).
         let send_menu = gio::Menu::new();
         let combos = gio::Menu::new();
         for (i, (label, _)) in key_combos().iter().enumerate() {
@@ -206,21 +236,14 @@ impl ConsoleWindow {
         osd_screen_tools.append(&scale);
         osd_screen_tools.append(&resize_guest);
 
-        let mode_screen = gtk::ToggleButton::builder().label("Screen").css_classes(["flat"]).build();
-        let mode_text =
-            gtk::ToggleButton::builder().label("Text Console").css_classes(["flat"]).group(&mode_screen).build();
-        let modes = gtk::Box::builder().spacing(2).build();
+        let mode_screen = gtk::ToggleButton::builder().label("Screen").build();
+        let mode_text = gtk::ToggleButton::builder().label("Text Console").group(&mode_screen).build();
+        let modes = gtk::Box::builder().css_classes(["linked"]).build();
         modes.append(&mode_screen);
         modes.append(&mode_text);
         let fullscreen = osd_toggle("view-fullscreen-symbolic", "Fullscreen");
 
-        let osd = gtk::Box::builder()
-            .spacing(4)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Start)
-            .margin_top(14)
-            .css_classes(["osd", "console-toolbar"])
-            .build();
+        let osd = gtk::Box::builder().spacing(4).halign(gtk::Align::Center).css_classes(["console-toolbar"]).build();
         let seps = [
             tools_sep,
             gtk::Separator::new(gtk::Orientation::Vertical),
@@ -294,50 +317,66 @@ impl ConsoleWindow {
         stack.add_named(&ready_page, Some("ready"));
         stack.add_named(&off_page, Some("off"));
 
-        // In fullscreen the toolbar and caption hide themselves and come
-        // back when the pointer touches the top edge (like virt-manager).
-        let osd_revealer = gtk::Revealer::builder()
-            .child(&osd)
-            .reveal_child(true)
-            .transition_type(gtk::RevealerTransitionType::SlideDown)
-            .halign(gtk::Align::Center)
-            .valign(gtk::Align::Start)
-            .build();
         let caption_revealer = gtk::Revealer::builder()
             .child(&caption)
             .reveal_child(true)
             .transition_type(gtk::RevealerTransitionType::Crossfade)
             .halign(gtk::Align::Start)
             .valign(gtk::Align::End)
+            .can_target(false)
             .build();
         let overlay = gtk::Overlay::builder().child(&stack).css_classes(["console-area"]).build();
-        overlay.add_overlay(&osd_revealer);
         overlay.add_overlay(&caption_revealer);
 
         let toolbar_view = adw::ToolbarView::builder().content(&overlay).build();
         toolbar_view.add_top_bar(&header);
-        // Narrow windows: shorter labels and fewer header extras.
+        header.set_title_widget(Some(&osd));
+        // Narrow windows: the console controls move to a bar at the bottom.
+        let bottom_bar = adw::Bin::builder().css_classes(["toolbar"]).visible(false).build();
+        toolbar_view.add_bottom_bar(&bottom_bar);
+        // Medium windows: shorter labels. Narrow ones: also fewer header
+        // extras, and the console controls in a bar at the bottom.
         let bin = adw::BreakpointBin::builder().width_request(360).height_request(300).child(&toolbar_view).build();
-        let compact = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
-            adw::BreakpointConditionLengthType::MaxWidth,
-            640.0,
-            adw::LengthUnit::Px,
-        ));
+        let max_width = |px: f64| {
+            adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+                adw::BreakpointConditionLengthType::MaxWidth,
+                px,
+                adw::LengthUnit::Px,
+            ))
+        };
+        let medium = max_width(1180.0);
+        let compact = max_width(720.0);
+        for bp in [&medium, &compact] {
+            if let Some(content) = send.child().and_downcast::<adw::ButtonContent>() {
+                bp.add_setter(&content, "label", Some(&"".to_value()));
+            }
+            bp.add_setter(&scale_label, "label", Some(&"".to_value()));
+            bp.add_setter(&mode_text, "label", Some(&"Text".to_value()));
+            for sep in &seps {
+                bp.add_setter(sep, "visible", Some(&false.to_value()));
+            }
+        }
         compact.add_setter(&logo, "visible", Some(&false.to_value()));
         compact.add_setter(&details, "visible", Some(&false.to_value()));
-        if let Some(content) = send.child().and_downcast::<adw::ButtonContent>() {
-            compact.add_setter(&content, "label", Some(&"".to_value()));
-        }
-        compact.add_setter(&scale_label, "label", Some(&"".to_value()));
-        compact.add_setter(&mode_text, "label", Some(&"Text".to_value()));
-        for sep in &seps {
-            compact.add_setter(sep, "visible", Some(&false.to_value()));
-        }
-        let b = buttons.clone();
-        compact.connect_apply(move |_| b.set_compact(true));
-        let b = buttons.clone();
-        compact.connect_unapply(move |_| b.set_compact(false));
+        compact.add_setter(&bottom_bar, "visible", Some(&true.to_value()));
+        compact.add_setter(&osd, "spacing", Some(&0.to_value()));
+        compact.add_setter(&osd_screen_tools, "spacing", Some(&0.to_value()));
+        let (b, h, bar, tools) = (buttons.clone(), header.clone(), bottom_bar.clone(), osd.clone());
+        compact.connect_apply(move |_| {
+            b.set_compact(true);
+            h.set_title_widget(Some(&no_title));
+            bar.set_child(Some(&tools));
+        });
+        let (b, h, bar, tools) = (buttons.clone(), header.clone(), bottom_bar.clone(), osd.clone());
+        compact.connect_unapply(move |_| {
+            b.set_compact(false);
+            bar.set_child(None::<&gtk::Widget>);
+            h.set_title_widget(Some(&tools));
+        });
+        bin.add_breakpoint(medium);
         bin.add_breakpoint(compact);
+        // Found while the controls are in the header bar.
+        let osd_menus = menu_buttons(header.upcast_ref());
         let toasts = adw::ToastOverlay::new();
         toasts.set_child(Some(&bin));
         let window = adw::Window::builder()
@@ -349,6 +388,14 @@ impl ConsoleWindow {
             .height_request(300)
             .content(&toasts)
             .build();
+        // Debug builds: `VMNG_DEV_CONSOLE_SIZE=<w>x<h>` to review sizes.
+        #[cfg(debug_assertions)]
+        if let Some((w, h)) = std::env::var("VMNG_DEV_CONSOLE_SIZE").ok().and_then(|v| {
+            let (w, h) = v.split_once('x')?;
+            Some((w.parse().ok()?, h.parse().ok()?))
+        }) {
+            window.set_default_size(w, h);
+        }
         let feedback = Feedback::new(&toasts, &window);
         let actions = VmActions::new();
         actions.connect(on_action);
@@ -383,10 +430,11 @@ impl ConsoleWindow {
             fullscreen,
             resize_guest,
             osd_screen_tools,
-            osd,
-            osd_revealer,
+            header,
+            bottom_bar,
             caption_revealer,
-            osd_menus: vec![send, scale],
+            caption_hover: Rc::default(),
+            osd_menus,
             osd_hovered: Cell::new(false),
             hide_timer: RefCell::default(),
             overlay,
@@ -819,8 +867,58 @@ impl ConsoleWindow {
             }
             _ => String::new(),
         };
+        let changed = self.caption.label() != text;
         self.caption.set_label(&text);
         self.caption.set_visible(!text.is_empty());
+        if changed && !text.is_empty() {
+            self.flash_caption();
+        }
+    }
+
+    /// Shows the caption, then fades it out after `CAPTION_SHOW_TIME`
+    /// unless the pointer is over it by then.
+    fn flash_caption(&self) {
+        self.caption_revealer.set_reveal_child(true);
+        let hover = &self.caption_hover;
+        if let Some(id) = hover.timer.borrow_mut().take() {
+            id.remove();
+        }
+        let weak_hover = Rc::downgrade(hover);
+        let revealer = self.caption_revealer.downgrade();
+        let id = glib::timeout_add_local_once(CAPTION_SHOW_TIME, move || {
+            let (Some(hover), Some(revealer)) = (weak_hover.upgrade(), revealer.upgrade()) else { return };
+            hover.timer.replace(None);
+            if !hover.hovered.get() {
+                revealer.set_reveal_child(false);
+            }
+        });
+        hover.timer.replace(Some(id));
+    }
+
+    /// Whether (x, y) on the console area is over the caption's corner.
+    /// Worked out from the caption's size, because it takes no pointer
+    /// events of its own and isn't laid out while hidden.
+    fn over_caption(&self, x: f64, y: f64) -> bool {
+        if !self.caption.is_visible() {
+            return false;
+        }
+        let (_, natural) = self.caption.preferred_size();
+        let slack = 8.0;
+        x <= f64::from(natural.width()) + slack && y >= f64::from(self.overlay.height() - natural.height()) - slack
+    }
+
+    fn set_caption_hovered(&self, on: bool) {
+        if self.caption_hover.hovered.replace(on) == on {
+            return;
+        }
+        if on {
+            if let Some(id) = self.caption_hover.timer.borrow_mut().take() {
+                id.remove();
+            }
+            self.caption_revealer.set_reveal_child(true);
+        } else {
+            self.flash_caption();
+        }
     }
 
     fn apply_scaling(&self) {
@@ -878,33 +976,41 @@ impl ConsoleWindow {
         let motion = gtk::EventControllerMotion::new();
         motion.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
-        motion.connect_motion(move |_, _, y| {
-            if let Some(this) = weak.upgrade()
-                && this.fullscreen.is_active()
-                && y <= 8.0
-            {
+        motion.connect_motion(move |_, x, y| {
+            let Some(this) = weak.upgrade() else { return };
+            if this.fullscreen.is_active() && y <= 8.0 {
                 this.show_osd();
+            }
+            this.set_caption_hovered(this.over_caption(x, y));
+        });
+        let weak = Rc::downgrade(self);
+        motion.connect_leave(move |_| {
+            if let Some(this) = weak.upgrade() {
+                this.set_caption_hovered(false);
             }
         });
         self.overlay.add_controller(motion);
 
-        let hover = gtk::EventControllerMotion::new();
-        let weak = Rc::downgrade(self);
-        hover.connect_enter(move |_, _, _| {
-            if let Some(this) = weak.upgrade() {
-                this.osd_hovered.set(true);
-                this.cancel_hide();
-            }
-        });
-        let weak = Rc::downgrade(self);
-        hover.connect_leave(move |_| {
-            if let Some(this) = weak.upgrade() {
-                this.osd_hovered.set(false);
-                this.schedule_hide();
-            }
-        });
-        self.osd.add_controller(hover);
-        // Closing a menu of the toolbar counts as leaving it.
+        // Pointer over the header (or bottom) bar keeps them shown.
+        for bar in [self.header.upcast_ref::<gtk::Widget>(), self.bottom_bar.upcast_ref()] {
+            let hover = gtk::EventControllerMotion::new();
+            let weak = Rc::downgrade(self);
+            hover.connect_enter(move |_, _, _| {
+                if let Some(this) = weak.upgrade() {
+                    this.osd_hovered.set(true);
+                    this.cancel_hide();
+                }
+            });
+            let weak = Rc::downgrade(self);
+            hover.connect_leave(move |_| {
+                if let Some(this) = weak.upgrade() {
+                    this.osd_hovered.set(false);
+                    this.schedule_hide();
+                }
+            });
+            bar.add_controller(hover);
+        }
+        // Closing a menu of the bars counts as leaving them.
         for menu in &self.osd_menus {
             let weak = Rc::downgrade(self);
             menu.connect_active_notify(move |m| {
@@ -917,9 +1023,10 @@ impl ConsoleWindow {
         }
     }
 
+    /// In fullscreen: slides the header (and bottom) bar in for a while.
     fn show_osd(self: &Rc<Self>) {
-        self.osd_revealer.set_reveal_child(true);
-        self.caption_revealer.set_reveal_child(true);
+        self.set_bars_shown(true);
+        self.flash_caption();
         self.schedule_hide();
     }
 
@@ -929,7 +1036,12 @@ impl ConsoleWindow {
         }
     }
 
-    /// Hides the toolbar two seconds from now, if still in fullscreen and
+    fn set_bars_shown(&self, on: bool) {
+        self.toolbar_view.set_reveal_top_bars(on);
+        self.toolbar_view.set_reveal_bottom_bars(on);
+    }
+
+    /// Hides the bars two seconds from now, if still in fullscreen and
     /// the person isn't using it.
     fn schedule_hide(self: &Rc<Self>) {
         self.cancel_hide();
@@ -942,8 +1054,7 @@ impl ConsoleWindow {
             this.hide_timer.replace(None);
             let menu_open = this.osd_menus.iter().any(gtk::MenuButton::is_active);
             if this.fullscreen.is_active() && !this.osd_hovered.get() && !menu_open {
-                this.osd_revealer.set_reveal_child(false);
-                this.caption_revealer.set_reveal_child(false);
+                this.set_bars_shown(false);
             }
         });
         self.hide_timer.replace(Some(id));
@@ -956,7 +1067,10 @@ impl ConsoleWindow {
         } else {
             window.unfullscreen();
         }
-        self.toolbar_view.set_reveal_top_bars(!on);
+        // In fullscreen the bars float over the screen instead of
+        // pushing it down, so it doesn't jump when they slide in.
+        self.toolbar_view.set_extend_content_to_top_edge(on);
+        self.toolbar_view.set_extend_content_to_bottom_edge(on);
         self.fullscreen.set_icon_name(if on { "view-restore-symbolic" } else { "view-fullscreen-symbolic" });
         self.fullscreen.set_tooltip_text(Some(if on { "Leave fullscreen" } else { "Fullscreen" }));
         self.apply_scaling();
@@ -964,8 +1078,7 @@ impl ConsoleWindow {
             self.show_osd();
         } else {
             self.cancel_hide();
-            self.osd_revealer.set_reveal_child(true);
-            self.caption_revealer.set_reveal_child(true);
+            self.set_bars_shown(true);
         }
     }
 
@@ -1007,6 +1120,24 @@ impl ConsoleWindow {
         // VMNG_DEV_CONSOLE_FULLSCREEN=1: switch to fullscreen after connecting.
         if std::env::var_os("VMNG_DEV_CONSOLE_FULLSCREEN").is_some() {
             self.fullscreen.set_active(true);
+        }
+        // VMNG_DEV_CONSOLE_CAPTION_CHECK=1: panic unless the caption lets
+        // clicks through and has faded out after a while (it used to cover
+        // the guest's Start button).
+        if std::env::var_os("VMNG_DEV_CONSOLE_CAPTION_CHECK").is_some() {
+            assert!(!self.caption_revealer.can_target(), "the caption takes clicks");
+            // Polled, since a guest resolution change shows it again.
+            let weak = Rc::downgrade(self);
+            let mut ticks = 0;
+            glib::timeout_add_local(Duration::from_millis(500), move || {
+                let Some(this) = weak.upgrade() else { return glib::ControlFlow::Break };
+                if !this.caption_revealer.reveals_child() {
+                    return glib::ControlFlow::Break;
+                }
+                ticks += 1;
+                assert!(ticks < 20, "the caption didn't fade out");
+                glib::ControlFlow::Continue
+            });
         }
         let Ok(list) = std::env::var("VMNG_DEV_CONSOLE_KEYS") else { return };
         let codes: Vec<u32> = list.split(',').filter_map(|c| c.trim().parse().ok()).collect();

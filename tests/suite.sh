@@ -85,6 +85,11 @@ check screen-insert-disc screen insert-disc "$vm" VMNG_DEV_ACTION=vm.hardware VM
     VMNG_DEV_CDROM_FILE="$OUT/other-disc.iso"
 check disc-inserted-in-running-vm sh -c "virsh -c '$VM_URI' domblklist vmng-test-ui | grep -q other-disc.iso"
 check screen-console screen console "$vm" VMNG_DEV_ACTION=vm.console VMNG_SCREENSHOT_DELAY=12
+# Regression: the caption covered the guest's Start button; it must let
+# clicks through and fade out.
+check regression-console-caption-fades screen console-caption "$vm" VMNG_DEV_ACTION=vm.console \
+    VMNG_DEV_CONSOLE_CAPTION_CHECK=1 VMNG_SCREENSHOT_DELAY=14
+check screen-console-narrow screen console-narrow "$vm" VMNG_DEV_ACTION=vm.console VMNG_DEV_CONSOLE_SIZE=360x600
 check screen-text-console screen text-console "$vm" VMNG_DEV_ACTION=vm.console VMNG_DEV_CONSOLE_TEXT=1 VMNG_SCREENSHOT_DELAY=12
 check screen-host screen host VMNG_DEV_VIEW=host
 check screen-networks screen networks VMNG_DEV_VIEW=networks

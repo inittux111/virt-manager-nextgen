@@ -124,6 +124,8 @@ point `XDG_CONFIG_HOME` at a folder without `gtk-4.0/gtk.css`.
 | `VMNG_DEV_CONSOLE_KEYS=<evdev,…>` | Send keys |
 | `VMNG_DEV_CONSOLE_TEXT=1` | Open the text console |
 | `VMNG_DEV_CONSOLE_FULLSCREEN=1` | Fullscreen |
+| `VMNG_DEV_CONSOLE_SIZE=<w>x<h>` | Console window size |
+| `VMNG_DEV_CONSOLE_CAPTION_CHECK=1` | Panic unless the caption lets clicks through and fades out |
 | `VMNG_DEV_CONSOLES=<name>,<name>` | Open several console windows (the screenshot captures the newest) |
 | **Networks, storage, remote** | |
 | `VMNG_DEV_NET_XML=1` | Networks: open and scroll to the XML |
