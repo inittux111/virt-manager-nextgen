@@ -719,7 +719,7 @@ dependencies = [
 
 [[package]]
 name = "virt-manager-nextgen"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "gtk4",
  "libadwaita",
@@ -741,18 +741,18 @@ dependencies = [
 
 [[package]]
 name = "vmng-display"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "gtk4",
 ]
 
 [[package]]
 name = "vmng-osinfo"
-version = "1.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "vmng-virt"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "virt",
  "vmng-xml",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "vmng-xml"
-version = "1.1.0"
+version = "1.2.0"
 
 [[package]]
 name = "wasm-bindgen"

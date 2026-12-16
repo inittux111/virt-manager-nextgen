@@ -7,7 +7,7 @@
 %global app_id io.github.inittux111.VirtManagerNextgen
 
 Name:           virt-manager-nextgen
-Version:        1.1.0
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Create, run and manage QEMU/KVM virtual machines
 
@@ -92,6 +92,18 @@ appstreamcli validate --no-net %{buildroot}%{_metainfodir}/%{app_id}.metainfo.xm
 %{_datadir}/icons/hicolor/symbolic/apps/%{app_id}-symbolic.svg
 
 %changelog
+* Wed Dec 16 2026 Maarten <github@feedmebits.nl> - 1.2.0-1
+- Console: controls in the title bar, caption fades out
+- Update crates (maintenance check)
+- Update pin-project-lite 0.2.17 -> 0.2.19 (0.2.17 was yanked; Security check failed)
+- Update crates (maintenance check)
+- Toolbox gets xorriso for the test ISO; Fedora tests stop if it can't be made
+- Port to virt 0.5.0
+- Update crates: Bump virt from 0.4.3 to 0.5.0
+- build-rpm.sh: new toolbox gets clippy and rustfmt; names only this Fedora's RPM
+- Update crates (maintenance check)
+- Docs, CI and tests: Fedora 45
+
 * Mon Nov 02 2026 Maarten <github@feedmebits.nl> - 1.1.0-1
 - Debian tests start their own test screen
 - Overview: rename button next to Name; Apply keeps working after a rename

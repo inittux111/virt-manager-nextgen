@@ -43,6 +43,22 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.2.0" date="2026-12-16">
+      <description>
+        <ul>
+          <li>Console: controls in the title bar, caption fades out</li>
+          <li>Update crates (maintenance check)</li>
+          <li>Update pin-project-lite 0.2.17 -&gt; 0.2.19 (0.2.17 was yanked; Security check failed)</li>
+          <li>Update crates (maintenance check)</li>
+          <li>Toolbox gets xorriso for the test ISO; Fedora tests stop if it can't be made</li>
+          <li>Port to virt 0.5.0</li>
+          <li>Update crates: Bump virt from 0.4.3 to 0.5.0</li>
+          <li>build-rpm.sh: new toolbox gets clippy and rustfmt; names only this Fedora's RPM</li>
+          <li>Update crates (maintenance check)</li>
+          <li>Docs, CI and tests: Fedora 45</li>
+        </ul>
+      </description>
+    </release>
     <release version="1.1.0" date="2026-11-02">
       <description>
         <ul>
